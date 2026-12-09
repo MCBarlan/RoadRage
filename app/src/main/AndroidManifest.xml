@@ -14,6 +14,7 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="Road Rage"
         android:theme="@style/RoadRageTheme">
         <activity android:name=".MainActivity" android:exported="true">
