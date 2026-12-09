@@ -134,6 +134,7 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
 
         status = label("Turn on Bluetooth and Wi-Fi before tuning in.", 15, MUTED);
         status.setGravity(Gravity.CENTER_HORIZONTAL);
+        status.setTextIsSelectable(true);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(page, status, 16, -2);
         setContentView(scroll);
@@ -147,7 +148,6 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
         }
         List<String> missing = missingPermissions();
         if (missing.isEmpty()) {
-            onStatus("");
             radio.tuneIn();
         } else {
             requestPermissions(missing.toArray(new String[0]), PERMISSIONS);
@@ -175,7 +175,6 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode != PERMISSIONS || results.length == 0) return;
         if (missingPermissions().isEmpty()) {
-            onStatus("");
             radio.tuneIn();
         } else {
             onStatus("Enable the requested permissions in Android settings to tune in.");
@@ -185,7 +184,9 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
     @Override public void onRadioChanged() {
         boolean tuned = radio.isTunedIn();
         int peers = radio.peers();
-        tune.setText(tuned ? "Tune out" : "Tune in");
+        tune.setEnabled(!tuned || radio.isReady());
+        tune.setText(!tuned ? "Tune in" : radio.isReady() ? "Tune out" : "Tuning in…");
+        if (radio.isReady()) onStatus("");
         presence.setText(!tuned ? "Tuned out" : !radio.isReady() ? "Tuning in…"
                 : peers == 0 ? "Channel is quiet"
                 : peers == 1 ? "1 listener nearby" : peers + " listeners nearby");

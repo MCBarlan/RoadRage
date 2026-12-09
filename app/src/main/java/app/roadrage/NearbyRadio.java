@@ -1,12 +1,14 @@
 package app.roadrage;
 
 import android.content.Context;
+import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.nearby.Nearby;
 import com.google.android.gms.nearby.connection.AdvertisingOptions;
 import com.google.android.gms.nearby.connection.ConnectionInfo;
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback;
 import com.google.android.gms.nearby.connection.ConnectionResolution;
 import com.google.android.gms.nearby.connection.ConnectionsClient;
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes;
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo;
 import com.google.android.gms.nearby.connection.DiscoveryOptions;
 import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback;
@@ -72,15 +74,22 @@ final class NearbyRadio {
                                 next.ready = true;
                                 listener.onRadioChanged();
                             })
-                            .addOnFailureListener(error -> startFailed(next));
+                            .addOnFailureListener(error -> startFailed(next, "finding nearby phones", error));
                 })
-                .addOnFailureListener(error -> startFailed(next));
+                .addOnFailureListener(error -> startFailed(next, "making this phone discoverable", error));
     }
 
-    private void startFailed(Session failed) {
+    private void startFailed(Session failed, String stage, Exception error) {
         if (session != failed) return;
         tuneOut();
-        listener.onStatus("Couldn’t tune in. Check Bluetooth, Wi-Fi and Google Play services.");
+        if (error instanceof ApiException apiError) {
+            int code = apiError.getStatusCode();
+            listener.onStatus("Couldn’t tune in while " + stage + ".\n"
+                    + ConnectionsStatusCodes.getStatusCodeString(code) + " (" + code + ")");
+        } else {
+            listener.onStatus("Couldn’t tune in while " + stage + ".\n"
+                    + error.getClass().getSimpleName());
+        }
     }
 
     void tuneOut() {
