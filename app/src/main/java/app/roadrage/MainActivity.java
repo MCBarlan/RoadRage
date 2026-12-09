@@ -36,11 +36,12 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
     private static final int PERMISSIONS = 1;
     private static final int MAX_CLIP_MS = 7_000;
     private static final int MAX_QUEUED_CLIPS = 4;
-    private static final int BACKGROUND = 0xff101619;
-    private static final int PANEL = 0xff1b262b;
-    private static final int TEXT = 0xfff1f4f5;
-    private static final int MUTED = 0xffa8b8be;
-    private static final int ACCENT = 0xfff9b757;
+    private static final int BACKGROUND = 0xff141416;
+    private static final int PANEL = 0xff252528;
+    private static final int TEXT = 0xfff5f4f5;
+    private static final int MUTED = 0xffb6b3b8;
+    private static final int ACCENT = 0xfff27580;
+    private static final int TALK_RED = 0xffbb273a;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Clip> incoming = new ArrayDeque<>();
@@ -351,9 +352,9 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
         button.setAllCaps(false);
         button.setText(value);
         button.setTextSize(17);
-        button.setTextColor(prominent ? BACKGROUND : TEXT);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40000000),
-                shape(prominent ? ACCENT : PANEL, 18), null));
+        button.setTextColor(TEXT);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+                shape(prominent ? TALK_RED : PANEL, 18), null));
         return button;
     }
 
