@@ -42,6 +42,7 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
     private static final int MUTED = 0xffb6b3b8;
     private static final int ACCENT = 0xfff27580;
     private static final int TALK_RED = 0xffbb273a;
+    private static final int RECORDING_RED = 0xffd23343;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Clip> incoming = new ArrayDeque<>();
@@ -52,6 +53,8 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
     private TextView presence;
     private TextView identity;
     private TextView status;
+    private TextView broadcastStatus;
+    private boolean broadcasting;
     private MediaRecorder recorder;
     private File recordingFile;
     private long recordingStarted;
@@ -116,14 +119,17 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
             if (!view.isEnabled()) return false;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    view.getParent().requestDisallowInterceptTouchEvent(true);
                     view.setPressed(true);
                     startRecording();
                     return true;
                 case MotionEvent.ACTION_UP:
+                    view.getParent().requestDisallowInterceptTouchEvent(false);
                     view.setPressed(false);
                     finishRecording(true);
                     return true;
                 case MotionEvent.ACTION_CANCEL:
+                    view.getParent().requestDisallowInterceptTouchEvent(false);
                     view.setPressed(false);
                     finishRecording(false);
                     return true;
@@ -132,6 +138,11 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
             }
         });
         add(page, talk, 24, 110);
+
+        broadcastStatus = label("", 16, TEXT);
+        broadcastStatus.setGravity(Gravity.CENTER_HORIZONTAL);
+        broadcastStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(page, broadcastStatus, 12, -2);
 
         status = label("Turn on Bluetooth and Wi-Fi before tuning in.", 15, MUTED);
         status.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -187,12 +198,11 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
         int peers = radio.peers();
         tune.setEnabled(!tuned || radio.isReady());
         tune.setText(!tuned ? "Tune in" : radio.isReady() ? "Tune out" : "Tuning in…");
-        if (radio.isReady()) onStatus("");
         presence.setText(!tuned ? "Tuned out" : !radio.isReady() ? "Tuning in…"
                 : peers == 0 ? "Channel is quiet"
                 : peers == 1 ? "1 listener nearby" : peers + " listeners nearby");
         identity.setText(tuned ? "On air as " + radio.nickname() : "Open local channel");
-        talk.setEnabled(peers > 0 || recorder != null);
+        talk.setEnabled(radio.isReady() && !broadcasting);
         talk.setAlpha(talk.isEnabled() ? 1f : 0.45f);
         if (tuned) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -202,9 +212,20 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
         status.setText(message);
     }
 
+    @Override public void onBroadcastChanged(String message, boolean sending) {
+        broadcasting = sending;
+        broadcastStatus.setText(message);
+        talk.setText(sending ? "Broadcasting…" : "Hold to talk");
+        onRadioChanged();
+    }
+
     @SuppressWarnings("deprecation")
     private void startRecording() {
-        if (recorder != null || radio.peers() == 0) return;
+        if (recorder != null || broadcasting || !radio.isReady()) return;
+        if (radio.peers() == 0) {
+            onBroadcastChanged("No listeners nearby yet. Keep both phones tuned in.", false);
+            return;
+        }
         try {
             recordingFile = File.createTempFile("broadcast-", ".m4a", getCacheDir());
             recorder = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
@@ -220,11 +241,12 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
             recorder.start();
             recordingStarted = SystemClock.elapsedRealtime();
             handler.postDelayed(limit, MAX_CLIP_MS);
-            talk.setText("On air");
-            onStatus("Release to broadcast.");
+            talk.setText("● Recording");
+            setButtonColor(talk, RECORDING_RED);
+            broadcastStatus.setText("Release to broadcast.");
         } catch (IOException | RuntimeException error) {
             finishRecording(false);
-            onStatus("Couldn’t start the microphone.");
+            onBroadcastChanged("Couldn’t start the microphone.", false);
         }
     }
 
@@ -244,6 +266,7 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
         }
         talk.setText("Hold to talk");
         talk.setPressed(false);
+        setButtonColor(talk, TALK_RED);
         onRadioChanged();
         File file = recordingFile;
         recordingFile = null;
@@ -252,12 +275,12 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
                 if (ready && file.length() > 0 && file.length() <= NearbyRadio.MAX_CLIP_BYTES) {
                     radio.send(Files.readAllBytes(file.toPath()));
                 } else if (send) {
-                    onStatus("Clip couldn’t be sent. Hold to talk for up to seven seconds.");
+                    onBroadcastChanged("No clip sent. Hold while speaking, then release.", false);
                 } else {
-                    onStatus("");
+                    onBroadcastChanged("", false);
                 }
             } catch (IOException error) {
-                onStatus("Couldn’t read that recording.");
+                onBroadcastChanged("Couldn’t read that recording.", false);
             } finally {
                 file.delete();
             }
@@ -326,6 +349,7 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
         incoming.clear();
         releasePlayback();
         finishRecording(false);
+        onBroadcastChanged("", false);
     }
 
     @Override protected void onStop() {
@@ -353,9 +377,13 @@ public final class MainActivity extends Activity implements NearbyRadio.Listener
         button.setText(value);
         button.setTextSize(17);
         button.setTextColor(TEXT);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
-                shape(prominent ? TALK_RED : PANEL, 18), null));
+        setButtonColor(button, prominent ? TALK_RED : PANEL);
         return button;
+    }
+
+    private void setButtonColor(Button button, int color) {
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+                shape(color, 18), null));
     }
 
     private GradientDrawable shape(int color, int radius) {

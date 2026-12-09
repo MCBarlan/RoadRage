@@ -1,6 +1,8 @@
 package app.roadrage;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.nearby.Nearby;
 import com.google.android.gms.nearby.connection.AdvertisingOptions;
@@ -18,8 +20,10 @@ import com.google.android.gms.nearby.connection.PayloadTransferUpdate;
 import com.google.android.gms.nearby.connection.Strategy;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 final class NearbyRadio {
@@ -31,8 +35,10 @@ final class NearbyRadio {
         void onRadioChanged();
         void onClip(String nickname, byte[] audio);
         void onStatus(String message);
+        void onBroadcastChanged(String message, boolean sending);
     }
 
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private final ConnectionsClient client;
     private final Listener listener;
     private Session session;
@@ -72,6 +78,7 @@ final class NearbyRadio {
                             .addOnSuccessListener(ignored -> {
                                 if (session != next) return;
                                 next.ready = true;
+                                listener.onStatus("");
                                 listener.onRadioChanged();
                             })
                             .addOnFailureListener(error -> startFailed(next, "finding nearby phones", error));
@@ -94,6 +101,7 @@ final class NearbyRadio {
 
     void tuneOut() {
         if (session == null) return;
+        if (session.broadcast != null) handler.removeCallbacks(session.broadcast.timeout);
         session = null;
         client.stopDiscovery();
         client.stopAdvertising();
@@ -104,17 +112,55 @@ final class NearbyRadio {
     void send(byte[] audio) {
         Session current = session;
         if (current == null || current.connected.isEmpty()) {
-            listener.onStatus("Nobody nearby to receive that clip.");
+            listener.onBroadcastChanged("Nobody nearby to receive that clip.", false);
             return;
         }
+        if (current.broadcast != null) return;
+        Payload payload = Payload.fromBytes(audio);
         List<String> recipients = new ArrayList<>(current.connected.keySet());
-        client.sendPayload(recipients, Payload.fromBytes(audio))
-                .addOnSuccessListener(unused -> {
-                    if (session == current) listener.onStatus("Broadcast queued.");
-                })
-                .addOnFailureListener(error -> {
-                    if (session == current) listener.onStatus("Broadcast failed. Try again.");
-                });
+        Broadcast broadcast = new Broadcast(payload.getId(), recipients);
+        current.broadcast = broadcast;
+        listener.onBroadcastChanged("Broadcasting…", true);
+        handler.postDelayed(broadcast.timeout, 10_000);
+        client.sendPayload(recipients, payload)
+                .addOnFailureListener(error -> finishBroadcast(broadcast));
+    }
+
+    private void finishBroadcast(Broadcast broadcast) {
+        if (session == null || session.broadcast != broadcast) return;
+        session.broadcast = null;
+        handler.removeCallbacks(broadcast.timeout);
+        String message;
+        if (broadcast.delivered == 0) {
+            message = "Broadcast not confirmed. Try again.";
+        } else if (broadcast.delivered == broadcast.recipientCount) {
+            message = broadcast.delivered == 1 ? "Broadcast sent to 1 listener."
+                    : "Broadcast sent to " + broadcast.delivered + " listeners.";
+        } else {
+            message = "Broadcast sent to " + broadcast.delivered + " of "
+                    + broadcast.recipientCount + " listeners.";
+        }
+        listener.onBroadcastChanged(message, false);
+    }
+
+    private final class Broadcast {
+        final long payloadId;
+        final int recipientCount;
+        final Set<String> awaiting;
+        final Runnable timeout = () -> finishBroadcast(this);
+        int delivered;
+
+        Broadcast(long payloadId, List<String> recipients) {
+            this.payloadId = payloadId;
+            recipientCount = recipients.size();
+            awaiting = new HashSet<>(recipients);
+        }
+
+        void completeRecipient(String id, boolean success) {
+            if (!awaiting.remove(id)) return;
+            if (success) delivered++;
+            if (awaiting.isEmpty()) finishBroadcast(this);
+        }
     }
 
     private final class Session {
@@ -122,6 +168,7 @@ final class NearbyRadio {
         private final Map<String, String> pending = new HashMap<>();
         private final Map<String, String> connected = new HashMap<>();
         private boolean ready;
+        private Broadcast broadcast;
 
         private final EndpointDiscoveryCallback discovery = new EndpointDiscoveryCallback() {
             @Override public void onEndpointFound(String id, DiscoveredEndpointInfo info) {
@@ -161,6 +208,7 @@ final class NearbyRadio {
                 if (session != Session.this) return;
                 pending.remove(id);
                 connected.remove(id);
+                if (broadcast != null) broadcast.completeRecipient(id, false);
                 listener.onRadioChanged();
             }
         };
@@ -177,7 +225,11 @@ final class NearbyRadio {
                 }
             }
 
-            @Override public void onPayloadTransferUpdate(String id, PayloadTransferUpdate update) {}
+            @Override public void onPayloadTransferUpdate(String id, PayloadTransferUpdate update) {
+                if (session != Session.this || broadcast == null || broadcast.payloadId != update.getPayloadId()
+                        || update.getStatus() == PayloadTransferUpdate.Status.IN_PROGRESS) return;
+                broadcast.completeRecipient(id, update.getStatus() == PayloadTransferUpdate.Status.SUCCESS);
+            }
         };
     }
 
